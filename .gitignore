@@ -41,3 +41,10 @@ Thumbs.db
 
 # Logs
 *.log
+# MLflow
+mlruns/
+mlflow.db
+mlflow.db-shm
+mlflow.db-wal
+# MLflow artifacts
+mlartifacts/

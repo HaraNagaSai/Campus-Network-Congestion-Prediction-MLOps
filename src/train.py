@@ -1,16 +1,18 @@
 
 """
-Model training and MLflow experiment tracking.
-Campus Network Congestion Prediction.
+Model training, MLflow experiment tracking and model registration.
+Project: Campus Network Congestion Prediction MLOps.
 """
 
-import json
 import sqlite3
 from pathlib import Path
 
+import joblib
 import mlflow
 import mlflow.sklearn
 import pandas as pd
+
+from mlflow.tracking import MlflowClient
 
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import (
@@ -23,13 +25,21 @@ from sklearn.metrics import (
 from sklearn.pipeline import Pipeline
 
 
+# --------------------------------------------------
+# PROJECT CONFIGURATION
+# --------------------------------------------------
+
 ROOT_DIR = Path(__file__).resolve().parents[1]
 
 DB_PATH = ROOT_DIR / "data" / "feature_store" / "campus_features.db"
-MLRUNS_DIR = ROOT_DIR / "mlruns"
+MLFLOW_DB = ROOT_DIR / "mlflow.db"
 MODEL_DIR = ROOT_DIR / "models"
+REPORTS_DIR = ROOT_DIR / "reports"
 
 TARGET_COLUMN = "congestion_label"
+
+MODEL_NAME = "CampusNetworkCongestionModel"
+EXPERIMENT_NAME = "Campus_Network_Congestion_Prediction"
 
 FEATURES = [
     "concurrent_users",
@@ -52,8 +62,12 @@ FEATURES = [
 RANDOM_STATE = 42
 
 
+# --------------------------------------------------
+# LOAD DATA FROM FEATURE STORE
+# --------------------------------------------------
+
 def load_feature_data():
-    """Load training and held-out data from SQLite."""
+    """Load V1, V2 and common held-out datasets from SQLite."""
 
     with sqlite3.connect(DB_PATH) as connection:
 
@@ -87,6 +101,10 @@ def load_feature_data():
     return train_v1, train_v2, heldout
 
 
+# --------------------------------------------------
+# CREATE MACHINE LEARNING MODEL
+# --------------------------------------------------
+
 def create_model():
     """Create the Random Forest classification pipeline."""
 
@@ -106,12 +124,12 @@ def create_model():
     ])
 
 
-def train_experiment(
-    version,
-    training_data,
-    heldout_data,
-):
-    """Train, evaluate and log one model using MLflow."""
+# --------------------------------------------------
+# TRAIN AND TRACK ONE MODEL
+# --------------------------------------------------
+
+def train_experiment(version, training_data, heldout_data):
+    """Train, evaluate and log a model using MLflow."""
 
     X_train = training_data[FEATURES]
     y_train = training_data[TARGET_COLUMN]
@@ -121,12 +139,17 @@ def train_experiment(
 
     model = create_model()
 
-    with mlflow.start_run(run_name=f"RandomForest_{version}"):
+    with mlflow.start_run(
+        run_name=f"RandomForest_{version}"
+    ):
 
+        # Train model
         model.fit(X_train, y_train)
 
+        # Predictions
         predictions = model.predict(X_test)
 
+        # Evaluation metrics
         accuracy = accuracy_score(y_test, predictions)
 
         precision = precision_score(
@@ -150,7 +173,7 @@ def train_experiment(
             zero_division=0,
         )
 
-        # Log experiment parameters.
+        # Log parameters
         mlflow.log_params({
             "model_type": "RandomForestClassifier",
             "dataset_version": version,
@@ -158,12 +181,14 @@ def train_experiment(
             "heldout_records": len(heldout_data),
             "n_estimators": 300,
             "max_depth": 12,
+            "min_samples_split": 4,
+            "min_samples_leaf": 2,
             "class_weight": "balanced",
             "random_state": RANDOM_STATE,
             "number_of_features": len(FEATURES),
         })
 
-        # Log evaluation metrics.
+        # Log metrics
         mlflow.log_metrics({
             "accuracy": accuracy,
             "precision_congested": precision,
@@ -171,27 +196,34 @@ def train_experiment(
             "f1_congested": f1,
         })
 
-        # Save model and feature definitions in MLflow.
+        # Log model artifact
         mlflow.sklearn.log_model(
             model,
             artifact_path="model",
         )
 
+        # Log feature definitions
         mlflow.log_dict(
             {"features": FEATURES},
             "feature_list.json",
         )
 
-        # Save a local copy of each trained model.
+        # Capture run ID while the run is active
+        run_id = mlflow.active_run().info.run_id
+
+        # Save local model
         MODEL_DIR.mkdir(parents=True, exist_ok=True)
 
-        import joblib
+        model_path = (
+            MODEL_DIR / f"congestion_model_{version.lower()}.joblib"
+        )
 
-        model_path = MODEL_DIR / f"congestion_model_{version.lower()}.joblib"
         joblib.dump(model, model_path)
 
+        # Display results
         print(f"\n{version} MODEL RESULTS")
-        print("-" * 40)
+        print("-" * 50)
+
         print(f"Training records: {len(training_data)}")
         print(f"Evaluation records: {len(heldout_data)}")
         print(f"Accuracy:  {accuracy:.4f}")
@@ -199,7 +231,8 @@ def train_experiment(
         print(f"Recall:    {recall:.4f}")
         print(f"F1-score:  {f1:.4f}")
 
-        print("\nClassification report:")
+        print("\nClassification Report:")
+
         print(
             classification_report(
                 y_test,
@@ -208,7 +241,9 @@ def train_experiment(
             )
         )
 
-        print(f"Saved model: {model_path.relative_to(ROOT_DIR)}")
+        print(
+            f"Saved model: {model_path.relative_to(ROOT_DIR)}"
+        )
 
         return {
             "version": version,
@@ -216,66 +251,171 @@ def train_experiment(
             "precision": precision,
             "recall": recall,
             "f1_score": f1,
+            "run_id": run_id,
         }
 
 
-def main():
-    """Run V1 and V2 experiments."""
+# --------------------------------------------------
+# REGISTER BEST MODEL IN MLFLOW MODEL REGISTRY
+# --------------------------------------------------
 
+def register_best_model(results):
+    """Register the best model and assign champion alias."""
+
+    best_model = max(
+        results,
+        key=lambda item: (
+            item["f1_score"],
+            item["accuracy"],
+        ),
+    )
+
+    print("\nBEST MODEL SELECTION")
+    print("=" * 60)
+
+    print(f"Selected model: {best_model['version']}")
+    print(f"Accuracy: {best_model['accuracy']:.4f}")
+    print(f"F1-score: {best_model['f1_score']:.4f}")
+
+    model_uri = (
+        f"runs:/{best_model['run_id']}/model"
+    )
+
+    print("\nRegistering model in MLflow Model Registry...")
+
+    registered_model = mlflow.register_model(
+        model_uri=model_uri,
+        name=MODEL_NAME,
+    )
+
+    client = MlflowClient()
+
+    # Assign champion alias to the selected version
+    client.set_registered_model_alias(
+        name=MODEL_NAME,
+        alias="champion",
+        version=registered_model.version,
+    )
+
+    print("\nMLFLOW MODEL REGISTRY")
+    print("=" * 60)
+
+    print(f"Registered model: {MODEL_NAME}")
+    print(f"Model version: {registered_model.version}")
+    print("Model alias: champion")
+    print(f"Source run ID: {best_model['run_id']}")
+
+    return registered_model
+
+
+# --------------------------------------------------
+# MAIN PIPELINE
+# --------------------------------------------------
+
+def main():
+    """Run training, evaluation, comparison and registration."""
+
+    print("=" * 60)
+    print("CAMPUS NETWORK CONGESTION PREDICTION")
+    print("MLFLOW TRAINING AND MODEL REGISTRY")
+    print("=" * 60)
+
+    # Validate feature store
     if not DB_PATH.exists():
         raise FileNotFoundError(
             f"Feature store not found: {DB_PATH}"
         )
 
-    MLRUNS_DIR.mkdir(parents=True, exist_ok=True)
+    # Create required directories
+    MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
-    mlflow.set_tracking_uri(MLRUNS_DIR.as_uri())
-
-    mlflow.set_experiment(
-        "Campus_Network_Congestion_Prediction"
+    # Configure SQLite-backed MLflow tracking
+    mlflow.set_tracking_uri(
+        f"sqlite:///{MLFLOW_DB.as_posix()}"
     )
 
+    mlflow.set_experiment(EXPERIMENT_NAME)
+
+    # Load feature data
     train_v1, train_v2, heldout = load_feature_data()
 
+    # Validate dataset sizes
     if len(train_v1) != 300:
-        raise ValueError("Expected 300 V1 training records.")
+        raise ValueError(
+            "Expected 300 V1 training records."
+        )
 
     if len(train_v2) != 390:
-        raise ValueError("Expected 390 V2 training records.")
+        raise ValueError(
+            "Expected 390 V2 training records."
+        )
 
     if len(heldout) != 120:
-        raise ValueError("Expected 120 held-out records.")
+        raise ValueError(
+            "Expected 120 held-out records."
+        )
 
-    print("FEATURE STORE DATA LOADED")
+    print("\nFEATURE STORE DATA LOADED")
+    print("-" * 50)
+
     print(f"V1 training records: {len(train_v1)}")
     print(f"V2 training records: {len(train_v2)}")
     print(f"Held-out records: {len(heldout)}")
     print(f"Model input features: {len(FEATURES)}")
 
+    # Train both versions
     results = []
 
     results.append(
-        train_experiment("V1", train_v1, heldout)
+        train_experiment(
+            "V1",
+            train_v1,
+            heldout,
+        )
     )
 
     results.append(
-        train_experiment("V2", train_v2, heldout)
+        train_experiment(
+            "V2",
+            train_v2,
+            heldout,
+        )
     )
 
+    # Save model comparison report
     results_df = pd.DataFrame(results)
 
-    reports_dir = ROOT_DIR / "reports"
-    reports_dir.mkdir(parents=True, exist_ok=True)
+    comparison_path = (
+        REPORTS_DIR / "model_comparison.csv"
+    )
 
-    results_path = reports_dir / "model_comparison.csv"
-    results_df.to_csv(results_path, index=False)
+    results_df.drop(
+        columns=["run_id"]
+    ).to_csv(
+        comparison_path,
+        index=False,
+    )
 
     print("\nMODEL COMPARISON")
     print("=" * 60)
-    print(results_df.to_string(index=False))
 
-    print(f"\nComparison saved: {results_path.relative_to(ROOT_DIR)}")
-    print("\nMLflow experiment tracking completed.")
+    print(
+        results_df.drop(
+            columns=["run_id"]
+        ).to_string(index=False)
+    )
+
+    print(
+        f"\nComparison saved: "
+        f"{comparison_path.relative_to(ROOT_DIR)}"
+    )
+
+    # Register the best model
+    register_best_model(results)
+
+    print("\nMLFLOW TRAINING AND REGISTRY COMPLETED.")
+    print("=" * 60)
 
 
 if __name__ == "__main__":
