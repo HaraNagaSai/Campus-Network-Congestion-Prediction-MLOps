@@ -1,0 +1,51 @@
+{
+    "metrics": {
+        "version": "V2",
+        "accuracy": 0.95,
+        "precision": 0.9230769230769231,
+        "recall": 0.9836065573770492,
+        "f1_score": 0.9523809523809523
+    },
+    "confusion_matrix": [
+        [
+            54,
+            5
+        ],
+        [
+            1,
+            60
+        ]
+    ],
+    "confusion_matrix_labels": [
+        "Normal",
+        "Congested"
+    ],
+    "classification_report": {
+        "Normal": {
+            "precision": 0.9818181818181818,
+            "recall": 0.9152542372881356,
+            "f1-score": 0.9473684210526315,
+            "support": 59.0
+        },
+        "Congested": {
+            "precision": 0.9230769230769231,
+            "recall": 0.9836065573770492,
+            "f1-score": 0.9523809523809523,
+            "support": 61.0
+        },
+        "accuracy": 0.95,
+        "macro avg": {
+            "precision": 0.9524475524475524,
+            "recall": 0.9494303973325924,
+            "f1-score": 0.949874686716792,
+            "support": 120.0
+        },
+        "weighted avg": {
+            "precision": 0.951958041958042,
+            "recall": 0.95,
+            "f1-score": 0.9499164578111947,
+            "support": 120.0
+        }
+    },
+    "evaluation_records": 120
+}

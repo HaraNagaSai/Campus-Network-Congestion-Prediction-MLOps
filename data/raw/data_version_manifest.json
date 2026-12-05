@@ -1,0 +1,32 @@
+{
+    "project": "Campus Network Congestion Prediction",
+    "random_seed": 42,
+    "congestion_threshold_percent": 80.0,
+    "target": "congestion_label",
+    "target_rule": "Congested if next-hour utilization >= 80%; otherwise Normal",
+    "v1": {
+        "version": "V1",
+        "description": "Regular campus network usage",
+        "total_records": 360,
+        "regular_records": 360
+    },
+    "v2": {
+        "version": "V2",
+        "description": "V1 plus examination-condition records",
+        "total_records": 510,
+        "regular_records": 360,
+        "new_examination_records": 150
+    },
+    "training": {
+        "v1_records": 300,
+        "v2_records": 390
+    },
+    "heldout": {
+        "total_records": 120,
+        "regular_records": 60,
+        "examination_records": 60,
+        "used_for_training": false
+    },
+    "future_target_generation_field": "next_hour_utilization_pct",
+    "data_leakage_control": "Future utilization is used only to derive the target and is excluded from model inputs."
+}

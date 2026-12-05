@@ -1,0 +1,43 @@
+
+# Python virtual environment
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+
+# MLflow local tracking data
+mlruns/
+
+# Generated model files
+models/*.joblib
+models/*.pkl
+
+# Local database
+data/feature_store/*.db
+data/feature_store/*.sqlite
+data/feature_store/*.sqlite3
+
+# Python environment files
+.env
+.env.*
+!.env.example
+
+# IDE settings
+.vscode/
+.idea/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
